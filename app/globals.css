@@ -1,0 +1,209 @@
+@import "tailwindcss";
+
+:root {
+  --bg: #F5F1E0;
+  --surface: #FBF8EC;
+  --text: #2B3426;
+  --muted: #613A2E;
+  --primary: #333D2D;
+  --on-primary: #F5F1E0;
+  --cta: #A3320B;
+  --on-cta: #FBF8EC;
+  --link: #8F2C09;
+  --gold: #A98544;
+  --gold-text: #7A5A1E;
+  --border: #8C7B5E;
+  --danger: #B42318;
+  --on-danger: #FBF8EC;
+  --success: #166534;
+  --on-success: #FBF8EC;
+  --warning: #8A5A00;
+  --own-message-bg: #EBE6D2;
+  --badge-competition-bg: #EDE3C4;
+  --badge-seminar-bg: #DCE6D5;
+  --badge-workshop-bg: #F1DFD6;
+  --badge-hackathon-bg: #E6E4D0;
+  --badge-text: #2B3426;
+  --cta-border: transparent;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --bg: #1E2619;
+    --surface: #2A3425;
+    --text: #F5F1E0;
+    --muted: #D2CBB2;
+    --primary: #F5F1E0;
+    --on-primary: #1E2619;
+    --cta: #C2491F;
+    --on-cta: #FFFFFF;
+    --link: #E8A07A;
+    --gold: #C9A45C;
+    --gold-text: #C9A45C;
+    --border: #7C8A72;
+    --danger: #FCA5A5;
+    --on-danger: #1E2619;
+    --success: #86EFAC;
+    --on-success: #1E2619;
+    --warning: #FCD34D;
+    --own-message-bg: #34412E;
+    --badge-competition-bg: #EDE3C4;
+    --badge-seminar-bg: #DCE6D5;
+    --badge-workshop-bg: #F1DFD6;
+    --badge-hackathon-bg: #E6E4D0;
+    --badge-text: #1E2619;
+    --cta-border: #C9A45C;
+  }
+}
+
+[data-theme="dark"] {
+  --bg: #1E2619;
+  --surface: #2A3425;
+  --text: #F5F1E0;
+  --muted: #D2CBB2;
+  --primary: #F5F1E0;
+  --on-primary: #1E2619;
+  --cta: #C2491F;
+  --on-cta: #FFFFFF;
+  --link: #E8A07A;
+  --gold: #C9A45C;
+  --gold-text: #C9A45C;
+  --border: #7C8A72;
+  --danger: #FCA5A5;
+  --on-danger: #1E2619;
+  --success: #86EFAC;
+  --on-success: #1E2619;
+  --warning: #FCD34D;
+  --own-message-bg: #34412E;
+  --badge-competition-bg: #EDE3C4;
+  --badge-seminar-bg: #DCE6D5;
+  --badge-workshop-bg: #F1DFD6;
+  --badge-hackathon-bg: #E6E4D0;
+  --badge-text: #1E2619;
+  --cta-border: #C9A45C;
+}
+
+html,
+body {
+  background-color: var(--bg);
+  color: var(--text);
+  font-family: var(--font-inter), var(--font-bengali), system-ui, -apple-system, sans-serif;
+  font-size: 16px;
+  line-height: 1.5;
+  overflow-x: hidden;
+}
+
+*:focus-visible {
+  outline: 3px solid var(--gold);
+  outline-offset: 2px;
+}
+
+.skip-link {
+  position: absolute;
+  left: -9999px;
+  top: 0;
+  z-index: 100;
+  padding: 12px 16px;
+  background-color: var(--primary);
+  color: var(--on-primary);
+  border: 2px solid var(--gold);
+  border-radius: 8px;
+  font-weight: 600;
+}
+
+.skip-link:focus {
+  left: 12px;
+  top: 12px;
+}
+
+.ec-card {
+  background-color: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  transition: border-color 150ms ease;
+}
+
+.ec-card-interactive:hover {
+  border-color: var(--gold);
+}
+
+.ec-input {
+  background-color: var(--surface);
+  color: var(--text);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  min-height: 44px;
+  padding: 8px 12px;
+}
+
+.ec-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  min-height: 44px;
+  min-width: 44px;
+  padding: 8px 16px;
+  border-radius: 8px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: opacity 150ms ease;
+}
+
+.ec-btn:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
+}
+
+.ec-btn-primary {
+  background-color: var(--primary);
+  color: var(--on-primary);
+  border: 1px solid var(--primary);
+}
+
+.ec-btn-cta {
+  background-color: var(--cta);
+  color: var(--on-cta);
+  border: 1px solid var(--cta-border);
+}
+
+.ec-btn-outline {
+  background-color: var(--surface);
+  color: var(--text);
+  border: 1px solid var(--border);
+}
+
+.ec-btn-success {
+  background-color: var(--success);
+  color: var(--on-success);
+  border: 1px solid var(--success);
+}
+
+.ec-btn-danger {
+  background-color: var(--danger);
+  color: var(--on-danger);
+  border: 1px solid var(--danger);
+}
+
+.ec-btn-danger-outline {
+  background-color: var(--surface);
+  color: var(--danger);
+  border: 1px solid var(--danger);
+}
+
+.ec-link {
+  color: var(--link);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}

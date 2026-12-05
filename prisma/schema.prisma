@@ -1,0 +1,215 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "sqlite"
+  url      = env("DATABASE_URL")
+}
+
+model University {
+  id        String   @id @default(cuid())
+  code      String   @unique
+  name      String   @unique
+  createdAt DateTime @default(now())
+
+  users  User[]
+  events Event[]
+
+  @@map("universities")
+}
+
+model Department {
+  id        String   @id @default(cuid())
+  code      String   @unique
+  name      String   @unique
+  createdAt DateTime @default(now())
+
+  users    User[]
+  events   Event[]
+  messages DepartmentMessage[]
+
+  @@map("departments")
+}
+
+model User {
+  id           String   @id @default(cuid())
+  email        String   @unique
+  passwordHash String
+  name         String
+  role         String   @default("STUDENT")
+  universityId String
+  degreeLevel  String
+  departmentId String
+  status       String   @default("ACTIVE")
+  isDemo       Boolean  @default(false)
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+
+  university University @relation(fields: [universityId], references: [id], onDelete: Restrict)
+  department Department @relation(fields: [departmentId], references: [id], onDelete: Restrict)
+
+  sessions        Session[]
+  organizedEvents Event[]             @relation("EventOrganizer")
+  reviewedEvents  Event[]             @relation("EventReviewer")
+  uploadedFiles   File[]
+  registrations   Registration[]
+  messages        DepartmentMessage[] @relation("MessageAuthor")
+  hiddenMessages  DepartmentMessage[] @relation("MessageHiddenBy")
+  messageReports  MessageReport[]
+  auditLogs       AuditLog[]
+
+  @@index([universityId])
+  @@index([departmentId])
+  @@index([role])
+  @@map("users")
+}
+
+model Session {
+  id           String   @id @default(cuid())
+  tokenHash    String   @unique
+  userId       String
+  createdAt    DateTime @default(now())
+  lastActiveAt DateTime @default(now())
+  expiresAt    DateTime
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([expiresAt])
+  @@index([userId])
+  @@map("sessions")
+}
+
+model Event {
+  id                   String    @id @default(cuid())
+  organizerId          String
+  departmentId         String
+  hostUniversityId     String
+  title                String
+  description          String
+  guidelines           String
+  eligibility          String
+  eventType            String
+  mode                 String
+  venue                String?
+  onlineLink           String?
+  registrationFee      Int       @default(0)
+  prizePool            Int       @default(0)
+  capacity             Int?
+  registrationUrl      String?
+  rulebookUrl          String?
+  rulebookFileId       String?
+  registrationDeadline DateTime
+  eventStart           DateTime
+  eventEnd             DateTime
+  status               String    @default("DRAFT")
+  rejectionReason      String?
+  reviewedById         String?
+  reviewedAt           DateTime?
+  submittedAt          DateTime?
+  createdAt            DateTime  @default(now())
+  updatedAt            DateTime  @updatedAt
+
+  organizer      User       @relation("EventOrganizer", fields: [organizerId], references: [id], onDelete: Restrict)
+  department     Department @relation(fields: [departmentId], references: [id], onDelete: Restrict)
+  hostUniversity University @relation(fields: [hostUniversityId], references: [id], onDelete: Restrict)
+  rulebookFile   File?      @relation(fields: [rulebookFileId], references: [id], onDelete: SetNull)
+  reviewedBy     User?      @relation("EventReviewer", fields: [reviewedById], references: [id], onDelete: SetNull)
+
+  registrations Registration[]
+
+  @@index([status, eventStart])
+  @@index([departmentId])
+  @@index([hostUniversityId])
+  @@index([eventType])
+  @@index([organizerId])
+  @@index([registrationDeadline])
+  @@map("events")
+}
+
+model File {
+  id           String   @id @default(cuid())
+  ownerId      String
+  storageKey   String   @unique
+  originalName String
+  mimeType     String
+  sizeBytes    Int
+  createdAt    DateTime @default(now())
+
+  owner  User    @relation(fields: [ownerId], references: [id], onDelete: Restrict)
+  events Event[]
+
+  @@index([ownerId])
+  @@map("files")
+}
+
+model Registration {
+  id        String   @id @default(cuid())
+  eventId   String
+  userId    String
+  createdAt DateTime @default(now())
+
+  event Event @relation(fields: [eventId], references: [id], onDelete: Cascade)
+  user  User  @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([eventId, userId])
+  @@index([userId])
+  @@index([eventId])
+  @@map("registrations")
+}
+
+model DepartmentMessage {
+  id           String   @id @default(cuid())
+  departmentId String
+  authorId     String
+  parentId     String?
+  title        String?
+  body         String
+  status       String   @default("VISIBLE")
+  hiddenById   String?
+  hiddenReason String?
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+
+  department Department          @relation(fields: [departmentId], references: [id], onDelete: Restrict)
+  author     User                @relation("MessageAuthor", fields: [authorId], references: [id], onDelete: Restrict)
+  parent     DepartmentMessage?  @relation("MessageReplies", fields: [parentId], references: [id], onDelete: Cascade)
+  replies    DepartmentMessage[] @relation("MessageReplies")
+  hiddenBy   User?               @relation("MessageHiddenBy", fields: [hiddenById], references: [id], onDelete: SetNull)
+  reports    MessageReport[]
+
+  @@index([departmentId, createdAt])
+  @@index([parentId])
+  @@index([authorId])
+  @@map("department_messages")
+}
+
+model MessageReport {
+  id         String   @id @default(cuid())
+  messageId  String
+  reporterId String
+  reason     String
+  createdAt  DateTime @default(now())
+
+  message  DepartmentMessage @relation(fields: [messageId], references: [id], onDelete: Cascade)
+  reporter User              @relation(fields: [reporterId], references: [id], onDelete: Cascade)
+
+  @@unique([messageId, reporterId])
+  @@map("message_reports")
+}
+
+model AuditLog {
+  id         String   @id @default(cuid())
+  actorId    String?
+  action     String
+  entityType String
+  entityId   String
+  metadata   String
+  createdAt  DateTime @default(now())
+
+  actor User? @relation(fields: [actorId], references: [id], onDelete: SetNull)
+
+  @@index([entityType, entityId])
+  @@index([createdAt])
+  @@map("audit_logs")
+}
