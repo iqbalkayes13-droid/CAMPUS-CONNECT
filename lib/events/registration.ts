@@ -40,99 +40,113 @@ export async function registerForEvent(
   now: Date = new Date()
 ): Promise<RegistrationOutcome> {
   return withEventLock(eventId, async () => {
-    try {
-      return await prisma.$transaction(async (tx) => {
-        const event = await tx.event.findUnique({
-          where: { id: eventId },
-          select: {
-            id: true,
-            status: true,
-            capacity: true,
-            registrationDeadline: true,
+    const maxRetries = 5;
+    for (let attempt = 0; attempt < maxRetries; attempt++) {
+      try {
+        return await prisma.$transaction(
+          async (tx) => {
+            const event = await tx.event.findUnique({
+              where: { id: eventId },
+              select: {
+                id: true,
+                status: true,
+                capacity: true,
+                registrationDeadline: true,
+              },
+            });
+
+            if (!event) {
+              return { ok: false, status: 404, error: "Event not found" } as const;
+            }
+
+            if (event.status === "CANCELLED") {
+              return {
+                ok: false,
+                status: 400,
+                error: "Registration is closed because this event was cancelled",
+              } as const;
+            }
+
+            if (event.status !== "PUBLISHED") {
+              return {
+                ok: false,
+                status: 400,
+                error: "Event is not open for registration",
+              } as const;
+            }
+
+            if (event.registrationDeadline.getTime() < now.getTime()) {
+              return {
+                ok: false,
+                status: 400,
+                error: "Registration deadline has passed",
+              } as const;
+            }
+
+            const existing = await tx.registration.findUnique({
+              where: {
+                eventId_userId: { eventId, userId },
+              },
+              select: { id: true },
+            });
+
+            if (existing) {
+              return {
+                ok: false,
+                status: 409,
+                error: "You are already registered for this event",
+              } as const;
+            }
+
+            const currentCount = await tx.registration.count({
+              where: { eventId },
+            });
+
+            if (event.capacity !== null && currentCount >= event.capacity) {
+              return {
+                ok: false,
+                status: 409,
+                error: "This event has reached full capacity",
+              } as const;
+            }
+
+            const registration = await tx.registration.create({
+              data: {
+                eventId,
+                userId,
+              },
+            });
+
+            return {
+              ok: true,
+              registrationId: registration.id,
+              registeredCount: currentCount + 1,
+            } as const;
           },
-        });
-
-        if (!event) {
-          return { ok: false, status: 404, error: "Event not found" } as const;
+          { isolationLevel: Prisma.TransactionIsolationLevel.Serializable }
+        );
+      } catch (error) {
+        if (error instanceof Prisma.PrismaClientKnownRequestError) {
+          if (error.code === "P2002") {
+            return {
+              ok: false,
+              status: 409,
+              error: "You are already registered for this event",
+            };
+          }
+          if (error.code === "P2034" && attempt < maxRetries - 1) {
+            continue;
+          }
         }
-
-        if (event.status === "CANCELLED") {
-          return {
-            ok: false,
-            status: 400,
-            error: "Registration is closed because this event was cancelled",
-          } as const;
-        }
-
-        if (event.status !== "PUBLISHED") {
-          return {
-            ok: false,
-            status: 400,
-            error: "Event is not open for registration",
-          } as const;
-        }
-
-        if (event.registrationDeadline.getTime() < now.getTime()) {
-          return {
-            ok: false,
-            status: 400,
-            error: "Registration deadline has passed",
-          } as const;
-        }
-
-        const existing = await tx.registration.findUnique({
-          where: {
-            eventId_userId: { eventId, userId },
-          },
-          select: { id: true },
-        });
-
-        if (existing) {
-          return {
-            ok: false,
-            status: 409,
-            error: "You are already registered for this event",
-          } as const;
-        }
-
-        const currentCount = await tx.registration.count({
-          where: { eventId },
-        });
-
-        if (event.capacity !== null && currentCount >= event.capacity) {
-          return {
-            ok: false,
-            status: 409,
-            error: "This event has reached full capacity",
-          } as const;
-        }
-
-        const registration = await tx.registration.create({
-          data: {
-            eventId,
-            userId,
-          },
-        });
-
-        return {
-          ok: true,
-          registrationId: registration.id,
-          registeredCount: currentCount + 1,
-        } as const;
-      });
-    } catch (error) {
-      if (
-        error instanceof Prisma.PrismaClientKnownRequestError &&
-        error.code === "P2002"
-      ) {
-        return {
-          ok: false,
-          status: 409,
-          error: "You are already registered for this event",
-        };
+        throw error;
       }
-      throw error;
     }
+
+    return {
+      ok: false,
+      status: 409,
+      error: "Please retry your registration",
+    };
   });
 }
 

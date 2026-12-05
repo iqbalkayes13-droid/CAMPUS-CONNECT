@@ -1,15 +1,7 @@
-import { execSync } from "child_process";
-import { existsSync, rmSync } from "fs";
-import path from "path";
 import React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
-
-const TEST_DB_NAME = "test-hub.db";
-
-vi.hoisted(() => {
-  process.env.DATABASE_URL = `file:./${"test-hub.db"}`;
-});
+import { setupTestDatabase, type TestDbHandle } from "./helpers/testDb";
 
 vi.mock("next/navigation", () => ({
   useRouter: () => ({
@@ -34,15 +26,6 @@ import { POST as replyPost } from "@/app/api/hub/threads/[threadId]/replies/rout
 import { POST as reportPost } from "@/app/api/hub/messages/[id]/report/route";
 import { PATCH as moderatePatch } from "@/app/api/hub/messages/[id]/moderate/route";
 import ThreadClient from "@/app/departments/[code]/threads/[threadId]/ThreadClient";
-
-const TEST_DB_FILE = path.resolve(process.cwd(), "prisma", TEST_DB_NAME);
-
-function cleanupTestDb() {
-  for (const suffix of ["", "-journal", "-wal", "-shm"]) {
-    const file = `${TEST_DB_FILE}${suffix}`;
-    if (existsSync(file)) rmSync(file, { force: true });
-  }
-}
 
 function extractCookies(res: Response): Record<string, string> {
   const out: Record<string, string> = {};
@@ -82,25 +65,14 @@ async function loginAs(email: string, password: string, ip: string) {
   };
 }
 
+let dbHandle: TestDbHandle | null = null;
 let cseDeptId: string;
 let bbaDeptId: string;
 let diuStuId: string;
 let spamStuId: string;
 
 beforeAll(async () => {
-  cleanupTestDb();
-
-  const prismaBin = path.resolve(
-    process.cwd(),
-    "node_modules",
-    ".bin",
-    process.platform === "win32" ? "prisma.cmd" : "prisma"
-  );
-  execSync(`"${prismaBin}" migrate deploy`, {
-    cwd: process.cwd(),
-    env: { ...process.env, DATABASE_URL: `file:./${TEST_DB_NAME}` },
-    stdio: "pipe",
-  });
+  dbHandle = await setupTestDatabase("department_hub");
 
   const [diu, du, nsu] = await Promise.all([
     prisma.university.create({ data: { code: "DIU", name: "Daffodil International University" } }),
@@ -181,8 +153,7 @@ beforeAll(async () => {
 });
 
 afterAll(async () => {
-  await prisma.$disconnect();
-  cleanupTestDb();
+  if (dbHandle) await dbHandle.cleanup();
 });
 
 describe("Phase 5: Department Hub (Section 3.6 & Section 6)", () => {

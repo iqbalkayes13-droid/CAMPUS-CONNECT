@@ -1,49 +1,14 @@
-import { execSync } from "child_process";
-import { existsSync, rmSync } from "fs";
-import path from "path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { PrismaClient } from "@prisma/client";
+import prisma from "@/lib/db";
+import { setupTestDatabase, type TestDbHandle } from "./helpers/testDb";
 
-const TEST_DB_FILE = path.resolve(process.cwd(), "prisma", "test-check.db");
-const TEST_DB_URL = "file:./test-check.db";
-
-let prisma: PrismaClient;
+let dbHandle: TestDbHandle;
 let uniId: string;
 let deptId: string;
 let userId: string;
 
-function cleanupTestDb() {
-  for (const suffix of ["", "-journal", "-wal", "-shm"]) {
-    const file = `${TEST_DB_FILE}${suffix}`;
-    if (existsSync(file)) {
-      rmSync(file, { force: true });
-    }
-  }
-}
-
 beforeAll(async () => {
-  cleanupTestDb();
-
-  const prismaBin = path.resolve(
-    process.cwd(),
-    "node_modules",
-    ".bin",
-    process.platform === "win32" ? "prisma.cmd" : "prisma"
-  );
-  execSync(`"${prismaBin}" migrate deploy`, {
-    cwd: process.cwd(),
-    env: {
-      ...process.env,
-      DATABASE_URL: TEST_DB_URL,
-    },
-    stdio: "pipe",
-  });
-
-  prisma = new PrismaClient({
-    datasources: {
-      db: { url: TEST_DB_URL },
-    },
-  });
+  dbHandle = await setupTestDatabase("check_constraints");
 
   const uni = await prisma.university.create({
     data: { code: "TESTU", name: "Test University" },
@@ -71,17 +36,14 @@ beforeAll(async () => {
 });
 
 afterAll(async () => {
-  if (prisma) {
-    await prisma.$disconnect();
-  }
-  cleanupTestDb();
+  await dbHandle?.cleanup();
 });
 
 async function expectCheckFailure(fn: () => Promise<unknown>) {
-  await expect(fn()).rejects.toThrow(/CHECK constraint failed/i);
+  await expect(fn()).rejects.toThrow(/check constraint/i);
 }
 
-describe("Database CHECK constraints", () => {
+describe("PostgreSQL CHECK constraints", () => {
   describe("users table", () => {
     it("rejects invalid role", async () => {
       await expectCheckFailure(() =>

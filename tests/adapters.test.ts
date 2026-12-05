@@ -1,20 +1,17 @@
-import { existsSync, rmSync } from "fs";
-import os from "os";
-import path from "path";
-import { afterAll, describe, expect, it, vi } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { StubScanner } from "@/lib/adapters/malwareScan";
-import { InMemoryRateLimiter } from "@/lib/adapters/rateLimiter";
-import { LocalDiskStorage } from "@/lib/adapters/storage";
+import { DatabaseRateLimiter } from "@/lib/adapters/rateLimiter";
+import { DatabaseStorage } from "@/lib/adapters/storage";
+import { setupTestDatabase, type TestDbHandle } from "./helpers/testDb";
 
-const tempStorageDir = path.join(
-  os.tmpdir(),
-  `campus-connect-storage-test-${Date.now()}`
-);
+let dbHandle: TestDbHandle;
 
-afterAll(() => {
-  if (existsSync(tempStorageDir)) {
-    rmSync(tempStorageDir, { recursive: true, force: true });
-  }
+beforeAll(async () => {
+  dbHandle = await setupTestDatabase("adapters");
+});
+
+afterAll(async () => {
+  await dbHandle?.cleanup();
 });
 
 describe("Adapters", () => {
@@ -27,8 +24,8 @@ describe("Adapters", () => {
     spy.mockRestore();
   });
 
-  it("LocalDiskStorage puts, reads, deletes, and blocks path traversal", async () => {
-    const storage = new LocalDiskStorage(tempStorageDir);
+  it("DatabaseStorage puts, reads, deletes in PostgreSQL and blocks unsafe keys", async () => {
+    const storage = new DatabaseStorage();
     const payload = Buffer.from("%PDF-1.7 test content");
 
     await storage.put("rulebooks/test-1.pdf", payload);
@@ -45,23 +42,31 @@ describe("Adapters", () => {
     await expect(storage.get("/abs.pdf")).rejects.toThrow();
   });
 
-  it("InMemoryRateLimiter enforces limits and resets", async () => {
-    const limiter = new InMemoryRateLimiter();
+  it("DatabaseRateLimiter enforces limits across independent instances and resets", async () => {
+    const instanceA = new DatabaseRateLimiter();
+    const instanceB = new DatabaseRateLimiter();
     const key = "login:127.0.0.1";
 
-    for (let i = 0; i < 5; i++) {
-      const r = await limiter.consume(key, 5, 60_000);
+    for (let i = 0; i < 3; i++) {
+      const r = await instanceA.consume(key, 5, 60_000);
       expect(r.allowed).toBe(true);
       expect(r.remaining).toBe(4 - i);
     }
 
-    const blocked = await limiter.consume(key, 5, 60_000);
+    // Separate serverless instance shares the same PostgreSQL bucket
+    for (let i = 3; i < 5; i++) {
+      const r = await instanceB.consume(key, 5, 60_000);
+      expect(r.allowed).toBe(true);
+      expect(r.remaining).toBe(4 - i);
+    }
+
+    const blocked = await instanceA.consume(key, 5, 60_000);
     expect(blocked.allowed).toBe(false);
     expect(blocked.remaining).toBe(0);
     expect(blocked.retryAfterSeconds).toBeGreaterThanOrEqual(1);
 
-    await limiter.reset(key);
-    const afterReset = await limiter.consume(key, 5, 60_000);
+    await instanceB.reset(key);
+    const afterReset = await instanceA.consume(key, 5, 60_000);
     expect(afterReset.allowed).toBe(true);
   });
 });

@@ -1,14 +1,9 @@
-import { execSync } from "child_process";
-import { existsSync, rmSync } from "fs";
-import path from "path";
 import React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
-
-const TEST_DB_NAME = "test-seed.db";
+import { setupTestDatabase, type TestDbHandle } from "./helpers/testDb";
 
 vi.hoisted(() => {
-  process.env.DATABASE_URL = `file:./${"test-seed.db"}`;
   process.env.DEMO_STUDENT_PASSWORD = "SeedTestStudent#2026";
   process.env.DEMO_ORGANIZER_PASSWORD = "SeedTestOrganizer#2026";
   process.env.DEMO_ADMIN_PASSWORD = "SeedTestAdmin#2026";
@@ -25,15 +20,6 @@ import { GET as eventsGet } from "@/app/api/events/route";
 import { GET as adminEventsGet } from "@/app/api/admin/events/route";
 import { GET as cseThreadsGet } from "@/app/api/hub/departments/[code]/threads/route";
 import { GET as threadDetailGet } from "@/app/api/hub/threads/[threadId]/route";
-
-const TEST_DB_FILE = path.resolve(process.cwd(), "prisma", TEST_DB_NAME);
-
-function cleanupTestDb() {
-  for (const suffix of ["", "-journal", "-wal", "-shm"]) {
-    const file = `${TEST_DB_FILE}${suffix}`;
-    if (existsSync(file)) rmSync(file, { force: true });
-  }
-}
 
 function extractCookies(res: Response): Record<string, string> {
   const out: Record<string, string> = {};
@@ -70,20 +56,10 @@ async function loginAccount(email: string, password: string, ip: string) {
   return cookieHeader(cookies);
 }
 
-beforeAll(async () => {
-  cleanupTestDb();
+let dbHandle: TestDbHandle | null = null;
 
-  const prismaBin = path.resolve(
-    process.cwd(),
-    "node_modules",
-    ".bin",
-    process.platform === "win32" ? "prisma.cmd" : "prisma"
-  );
-  execSync(`"${prismaBin}" migrate deploy`, {
-    cwd: process.cwd(),
-    env: { ...process.env, DATABASE_URL: `file:./${TEST_DB_NAME}` },
-    stdio: "pipe",
-  });
+beforeAll(async () => {
+  dbHandle = await setupTestDatabase("seed");
 
   // Run seed twice to prove idempotency
   await runSeed();
@@ -91,16 +67,18 @@ beforeAll(async () => {
 });
 
 afterAll(async () => {
-  await prisma.$disconnect();
-  cleanupTestDb();
+  if (dbHandle) await dbHandle.cleanup();
 });
 
 describe("Section 5 & 6: Full Seed Verification & Event Title XSS Escaping", () => {
-  it("refuses to run seed in NODE_ENV=production without ALLOW_DEMO_SEED=true", async () => {
+  it("refuses to run seed in NODE_ENV=production without ALLOW_DEMO_SEED=true, and succeeds when ALLOW_DEMO_SEED=true", async () => {
     try {
       vi.stubEnv("NODE_ENV", "production");
       vi.stubEnv("ALLOW_DEMO_SEED", "false");
       await expect(runSeed()).rejects.toThrow(/ALLOW_DEMO_SEED=true/);
+
+      vi.stubEnv("ALLOW_DEMO_SEED", "true");
+      await expect(runSeed()).resolves.toBeUndefined();
     } finally {
       vi.unstubAllEnvs();
     }

@@ -33,8 +33,10 @@ function ensureEnvFile() {
 
   if (changed) {
     writeFileSync(envPath, content, "utf8");
-    console.info("Prepared .env with local development defaults.");
+    console.info("Prepared .env from .env.example.");
   }
+
+  return content;
 }
 
 function run(command) {
@@ -43,12 +45,20 @@ function run(command) {
 }
 
 function main() {
-  ensureEnvFile();
+  const envContent = ensureEnvFile();
   const npmCmd = process.platform === "win32" ? "npm.cmd" : "npm";
   const npxCmd = process.platform === "win32" ? "npx.cmd" : "npx";
 
   run(`${npmCmd} install`);
   run(`${npxCmd} prisma generate`);
+
+  if (envContent.includes("REPLACE_WITH_POSTGRES_CONNECTION_STRING")) {
+    console.warn(
+      "\nDATABASE_URL in .env still contains a placeholder. Set a PostgreSQL connection string in .env, then run:\n  npx prisma migrate deploy\n  npm run seed\n"
+    );
+    return;
+  }
+
   run(`${npxCmd} prisma migrate deploy`);
   run(`${npmCmd} run seed`);
   console.info("Setup complete. Run `npm run dev` to start the app.");

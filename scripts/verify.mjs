@@ -58,7 +58,7 @@ const checklist = [
     status: suiteStatus("tests/db-check-constraints.test.ts"),
   },
   {
-    label: "Adapters (StubScanner, LocalDiskStorage, InMemoryRateLimiter)",
+    label: "Adapters (StubScanner, DatabaseStorage, DatabaseRateLimiter)",
     status: suiteStatus("tests/adapters.test.ts"),
   },
   {

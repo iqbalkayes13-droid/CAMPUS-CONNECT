@@ -1,5 +1,4 @@
-import { mkdir, readFile, rm, stat, writeFile } from "fs/promises";
-import path from "path";
+import prisma from "@/lib/db";
 
 export interface StorageAdapter {
   put(key: string, data: Buffer): Promise<void>;
@@ -8,82 +7,62 @@ export interface StorageAdapter {
   exists(key: string): Promise<boolean>;
 }
 
+function validateSafeKey(key: string): string {
+  if (!key || key.includes("\0")) {
+    throw new Error("Invalid storage key");
+  }
+  const normalized = key.replace(/\\/g, "/");
+  if (
+    normalized.startsWith("/") ||
+    normalized.includes("..") ||
+    !/^[a-zA-Z0-9._/-]+$/.test(normalized)
+  ) {
+    throw new Error("Unsafe storage key");
+  }
+  return normalized;
+}
+
 /**
- * Default local-disk file storage outside `public/`.
- * Files must only be served after authorization via `/api/files/[id]`.
- * Swap in production by implementing `StorageAdapter` for S3, GCS, or R2.
+ * PostgreSQL-backed file storage adapter (`stored_objects` table).
+ * Files are stored in the database for stateless serverless deployments (e.g. Vercel)
+ * and served only after permission checks via `/api/files/[id]`.
+ * Swap for S3, R2, or GCS by implementing `StorageAdapter`.
  */
-export class LocalDiskStorage implements StorageAdapter {
-  private readonly rootDir: string;
-
-  constructor(rootDir?: string) {
-    const configured = rootDir ?? process.env.STORAGE_ROOT ?? "./storage";
-    this.rootDir = path.resolve(process.cwd(), configured);
-  }
-
-  private resolveSafePath(key: string): string {
-    if (!key || key.includes("\0")) {
-      throw new Error("Invalid storage key");
-    }
-    const normalized = key.replace(/\\/g, "/");
-    if (
-      normalized.startsWith("/") ||
-      normalized.includes("..") ||
-      !/^[a-zA-Z0-9._/-]+$/.test(normalized)
-    ) {
-      throw new Error("Unsafe storage key");
-    }
-    const targetPath = path.resolve(this.rootDir, normalized);
-    const rootWithSep = this.rootDir.endsWith(path.sep)
-      ? this.rootDir
-      : `${this.rootDir}${path.sep}`;
-    if (!targetPath.startsWith(rootWithSep)) {
-      throw new Error("Storage path escapes root directory");
-    }
-    return targetPath;
-  }
-
+export class DatabaseStorage implements StorageAdapter {
   async put(key: string, data: Buffer): Promise<void> {
-    const targetPath = this.resolveSafePath(key);
-    await mkdir(path.dirname(targetPath), { recursive: true });
-    await writeFile(targetPath, data);
+    const safeKey = validateSafeKey(key);
+    const bytes = new Uint8Array(data);
+    await prisma.storedObject.upsert({
+      where: { key: safeKey },
+      update: { data: bytes },
+      create: { key: safeKey, data: bytes },
+    });
   }
 
   async get(key: string): Promise<Buffer | null> {
-    const targetPath = this.resolveSafePath(key);
-    try {
-      return await readFile(targetPath);
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException).code === "ENOENT") {
-        return null;
-      }
-      throw error;
-    }
+    const safeKey = validateSafeKey(key);
+    const row = await prisma.storedObject.findUnique({
+      where: { key: safeKey },
+      select: { data: true },
+    });
+    return row ? Buffer.from(row.data) : null;
   }
 
   async delete(key: string): Promise<void> {
-    const targetPath = this.resolveSafePath(key);
-    try {
-      await rm(targetPath, { force: true });
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException).code !== "ENOENT") {
-        throw error;
-      }
-    }
+    const safeKey = validateSafeKey(key);
+    await prisma.storedObject.deleteMany({
+      where: { key: safeKey },
+    });
   }
 
   async exists(key: string): Promise<boolean> {
-    const targetPath = this.resolveSafePath(key);
-    try {
-      const info = await stat(targetPath);
-      return info.isFile();
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException).code === "ENOENT") {
-        return false;
-      }
-      throw error;
-    }
+    const safeKey = validateSafeKey(key);
+    const row = await prisma.storedObject.findUnique({
+      where: { key: safeKey },
+      select: { key: true },
+    });
+    return Boolean(row);
   }
 }
 
-export const storageAdapter: StorageAdapter = new LocalDiskStorage();
+export const storageAdapter: StorageAdapter = new DatabaseStorage();

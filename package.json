@@ -3,14 +3,18 @@
   "version": "1.0.0",
   "description": "Campus Connect university event discovery and department discussion platform",
   "scripts": {
+    "postinstall": "prisma generate",
     "setup": "node scripts/setup.mjs",
     "dev": "next dev",
-    "build": "next build",
+    "build": "prisma generate && next build",
     "start": "next start",
     "lint": "eslint .",
     "seed": "tsx prisma/seed.ts",
     "test": "vitest run",
     "verify": "node scripts/verify.mjs"
+  },
+  "prisma": {
+    "seed": "tsx prisma/seed.ts"
   },
   "keywords": [],
   "author": "",
@@ -24,6 +28,8 @@
     "zod": "^4.6.7"
   },
   "devDependencies": {
+    "@electric-sql/pglite": "^0.6.1",
+    "@electric-sql/pglite-socket": "^0.3.1",
     "@tailwindcss/postcss": "^4.3.5",
     "@types/bcryptjs": "^2.4.6",
     "@types/node": "^26.6.11",

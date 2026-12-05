@@ -97,8 +97,8 @@ export function buildPublicEventsWhere(
   if (filters.q) {
     andConditions.push({
       OR: [
-        { title: { contains: filters.q } },
-        { description: { contains: filters.q } },
+        { title: { contains: filters.q, mode: "insensitive" } },
+        { description: { contains: filters.q, mode: "insensitive" } },
       ],
     });
   }

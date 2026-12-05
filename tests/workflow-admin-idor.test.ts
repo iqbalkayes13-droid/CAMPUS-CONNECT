@@ -1,13 +1,5 @@
-import { execSync } from "child_process";
-import { existsSync, rmSync } from "fs";
-import path from "path";
-import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
-
-const TEST_DB_NAME = "test-workflow.db";
-
-vi.hoisted(() => {
-  process.env.DATABASE_URL = `file:./${"test-workflow.db"}`;
-});
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { setupTestDatabase, type TestDbHandle } from "./helpers/testDb";
 
 import prisma from "@/lib/db";
 import { CSRF_COOKIE_NAME, CSRF_HEADER_NAME } from "@/lib/security/constants";
@@ -26,15 +18,6 @@ import { GET as adminEventsGet } from "@/app/api/admin/events/route";
 import { GET as adminUsersGet } from "@/app/api/admin/users/route";
 import { PATCH as adminStatusPatch } from "@/app/api/admin/users/[id]/status/route";
 import { GET as adminAuditGet } from "@/app/api/admin/audit-logs/route";
-
-const TEST_DB_FILE = path.resolve(process.cwd(), "prisma", TEST_DB_NAME);
-
-function cleanupTestDb() {
-  for (const suffix of ["", "-journal", "-wal", "-shm"]) {
-    const file = `${TEST_DB_FILE}${suffix}`;
-    if (existsSync(file)) rmSync(file, { force: true });
-  }
-}
 
 function extractCookies(res: Response): Record<string, string> {
   const out: Record<string, string> = {};
@@ -74,25 +57,14 @@ async function loginAs(email: string, password: string, ip: string) {
   };
 }
 
+let dbHandle: TestDbHandle | null = null;
 let uniId: string;
 let deptId: string;
 let adminId: string;
 let studentId: string;
 
 beforeAll(async () => {
-  cleanupTestDb();
-
-  const prismaBin = path.resolve(
-    process.cwd(),
-    "node_modules",
-    ".bin",
-    process.platform === "win32" ? "prisma.cmd" : "prisma"
-  );
-  execSync(`"${prismaBin}" migrate deploy`, {
-    cwd: process.cwd(),
-    env: { ...process.env, DATABASE_URL: `file:./${TEST_DB_NAME}` },
-    stdio: "pipe",
-  });
+  dbHandle = await setupTestDatabase("workflow_admin_idor");
 
   const uni = await prisma.university.create({
     data: { code: "DIU", name: "Daffodil International University" },
@@ -158,8 +130,7 @@ beforeAll(async () => {
 });
 
 afterAll(async () => {
-  await prisma.$disconnect();
-  cleanupTestDb();
+  if (dbHandle) await dbHandle.cleanup();
 });
 
 function buildEventPayload(title: string) {

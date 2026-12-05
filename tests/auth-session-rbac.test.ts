@@ -1,15 +1,6 @@
 import crypto from "crypto";
-import { execSync } from "child_process";
-import { existsSync, rmSync } from "fs";
-import path from "path";
 import { NextRequest } from "next/server";
-import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
-
-const TEST_DB_NAME = "test-auth.db";
-
-vi.hoisted(() => {
-  process.env.DATABASE_URL = `file:./${"test-auth.db"}`;
-});
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 
 import prisma from "@/lib/db";
 import { rateLimiter } from "@/lib/adapters/rateLimiter";
@@ -22,6 +13,7 @@ import { CSRF_COOKIE_NAME, CSRF_HEADER_NAME, SESSION_COOKIE_NAME } from "@/lib/s
 import { getSecurityHeaders } from "@/lib/security/headers";
 import { isSafeHttpUrl } from "@/lib/security/validation";
 import { proxy } from "@/proxy";
+import { setupTestDatabase, type TestDbHandle } from "./helpers/testDb";
 
 import { POST as signupPost } from "@/app/api/auth/signup/route";
 import { POST as loginPost } from "@/app/api/auth/login/route";
@@ -30,16 +22,7 @@ import { GET as meGet } from "@/app/api/auth/me/route";
 import { GET as profileGet, PATCH as profilePatch } from "@/app/api/profile/route";
 import { PATCH as rolePatch } from "@/app/api/admin/users/[id]/role/route";
 
-const TEST_DB_FILE = path.resolve(process.cwd(), "prisma", TEST_DB_NAME);
-
-function cleanupTestDb() {
-  for (const suffix of ["", "-journal", "-wal", "-shm"]) {
-    const file = `${TEST_DB_FILE}${suffix}`;
-    if (existsSync(file)) {
-      rmSync(file, { force: true });
-    }
-  }
-}
+let dbHandle: TestDbHandle;
 
 function extractCookiesFromResponse(res: Response): Record<string, string> {
   const result: Record<string, string> = {};
@@ -70,22 +53,7 @@ let adminId: string;
 let organizerId: string;
 
 beforeAll(async () => {
-  cleanupTestDb();
-
-  const prismaBin = path.resolve(
-    process.cwd(),
-    "node_modules",
-    ".bin",
-    process.platform === "win32" ? "prisma.cmd" : "prisma"
-  );
-  execSync(`"${prismaBin}" migrate deploy`, {
-    cwd: process.cwd(),
-    env: {
-      ...process.env,
-      DATABASE_URL: `file:./${TEST_DB_NAME}`,
-    },
-    stdio: "pipe",
-  });
+  dbHandle = await setupTestDatabase("auth_session_rbac");
 
   const diu = await prisma.university.create({
     data: { code: "DIU", name: "Daffodil International University" },
@@ -138,8 +106,7 @@ beforeAll(async () => {
 });
 
 afterAll(async () => {
-  await prisma.$disconnect();
-  cleanupTestDb();
+  await dbHandle?.cleanup();
 });
 
 beforeEach(async () => {

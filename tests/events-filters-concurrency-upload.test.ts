@@ -1,20 +1,9 @@
-import { execSync } from "child_process";
-import { existsSync, rmSync } from "fs";
-import path from "path";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
-
-const TEST_DB_NAME = "test-events.db";
-
-const tempStorageRel = vi.hoisted(() => {
-  const rel = "./storage-test-events";
-  process.env.DATABASE_URL = "file:./test-events.db";
-  process.env.STORAGE_ROOT = rel;
-  return rel;
-});
 
 import prisma from "@/lib/db";
 import { CSRF_COOKIE_NAME, CSRF_HEADER_NAME, SESSION_COOKIE_NAME } from "@/lib/security/constants";
 import { hashPassword } from "@/lib/security/password";
+import { setupTestDatabase, type TestDbHandle } from "./helpers/testDb";
 
 import { POST as loginPost } from "@/app/api/auth/login/route";
 import { GET as eventsGet, POST as eventsPost } from "@/app/api/events/route";
@@ -26,18 +15,7 @@ import {
 import { POST as fileUploadPost } from "@/app/api/files/route";
 import { GET as fileDownloadGet } from "@/app/api/files/[id]/route";
 
-const TEST_DB_FILE = path.resolve(process.cwd(), "prisma", TEST_DB_NAME);
-const tempStorageDir = path.resolve(process.cwd(), tempStorageRel);
-
-function cleanupArtifacts() {
-  for (const suffix of ["", "-journal", "-wal", "-shm"]) {
-    const file = `${TEST_DB_FILE}${suffix}`;
-    if (existsSync(file)) rmSync(file, { force: true });
-  }
-  if (existsSync(tempStorageDir)) {
-    rmSync(tempStorageDir, { recursive: true, force: true });
-  }
-}
+let dbHandle: TestDbHandle;
 
 function extractCookies(res: Response): Record<string, string> {
   const out: Record<string, string> = {};
@@ -89,19 +67,7 @@ let organizer2Id: string;
 const studentEmails: string[] = [];
 
 beforeAll(async () => {
-  cleanupArtifacts();
-
-  const prismaBin = path.resolve(
-    process.cwd(),
-    "node_modules",
-    ".bin",
-    process.platform === "win32" ? "prisma.cmd" : "prisma"
-  );
-  execSync(`"${prismaBin}" migrate deploy`, {
-    cwd: process.cwd(),
-    env: { ...process.env, DATABASE_URL: `file:./${TEST_DB_NAME}` },
-    stdio: "pipe",
-  });
+  dbHandle = await setupTestDatabase("events_filters_upload");
 
   const [diu, du, buet] = await Promise.all([
     prisma.university.create({ data: { code: "DIU", name: "Daffodil International University" } }),
@@ -288,8 +254,7 @@ beforeAll(async () => {
 });
 
 afterAll(async () => {
-  await prisma.$disconnect();
-  cleanupArtifacts();
+  await dbHandle?.cleanup();
 });
 
 describe("Phase 3: Event Discovery, Registration Concurrency & Uploads", () => {

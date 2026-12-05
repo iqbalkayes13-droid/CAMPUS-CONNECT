@@ -1,3 +1,6 @@
+import { Prisma } from "@prisma/client";
+import prisma from "@/lib/db";
+
 export interface RateLimitResult {
   allowed: boolean;
   limit: number;
@@ -12,27 +15,21 @@ export interface RateLimiter {
 }
 
 /**
- * Default in-memory sliding-window rate limiter for single-process local runs.
- * NOTE: Production multi-instance deployments MUST swap this for a shared Redis-backed
- * `RateLimiter` implementation so limits are enforced consistently across instances.
+ * PostgreSQL-backed rate limiter (`rate_limit_buckets` table) using atomic conditional
+ * updates so rate limits are shared consistently across serverless instances (e.g. Vercel).
+ * Swap for Redis (e.g. Upstash) for higher-throughput edge workloads by implementing `RateLimiter`.
  */
-export class InMemoryRateLimiter implements RateLimiter {
-  private readonly hits = new Map<string, number[]>();
-  private lastPruneAt = Date.now();
+export class DatabaseRateLimiter implements RateLimiter {
+  private lastPruneAt = 0;
 
-  private pruneExpired(now: number, maxWindowMs: number): void {
-    if (now - this.lastPruneAt < 60_000) {
+  private async pruneExpiredIfNeeded(now: Date): Promise<void> {
+    if (now.getTime() - this.lastPruneAt < 60_000) {
       return;
     }
-    this.lastPruneAt = now;
-    for (const [key, timestamps] of this.hits.entries()) {
-      const valid = timestamps.filter((ts) => now - ts < maxWindowMs);
-      if (valid.length === 0) {
-        this.hits.delete(key);
-      } else {
-        this.hits.set(key, valid);
-      }
-    }
+    this.lastPruneAt = now.getTime();
+    await prisma.rateLimitBucket.deleteMany({
+      where: { expiresAt: { lte: now } },
+    });
   }
 
   async consume(
@@ -40,41 +37,124 @@ export class InMemoryRateLimiter implements RateLimiter {
     limit: number,
     windowMs: number
   ): Promise<RateLimitResult> {
-    const now = Date.now();
-    this.pruneExpired(now, windowMs);
+    const maxAttempts = 5;
 
-    const windowStart = now - windowMs;
-    const recent = (this.hits.get(key) ?? []).filter((ts) => ts > windowStart);
+    for (let attempt = 0; attempt < maxAttempts; attempt++) {
+      const nowMs = Date.now();
+      const now = new Date(nowMs);
+      const nextExpiresAt = new Date(nowMs + windowMs);
 
-    if (recent.length >= limit) {
-      const oldest = recent[0];
-      const resetAt = oldest + windowMs;
-      const retryAfterSeconds = Math.max(1, Math.ceil((resetAt - now) / 1000));
-      this.hits.set(key, recent);
+      await this.pruneExpiredIfNeeded(now);
+
+      const existing = await prisma.rateLimitBucket.findUnique({
+        where: { key },
+      });
+
+      if (!existing) {
+        try {
+          await prisma.rateLimitBucket.create({
+            data: {
+              key,
+              count: 1,
+              expiresAt: nextExpiresAt,
+            },
+          });
+          return {
+            allowed: true,
+            limit,
+            remaining: Math.max(0, limit - 1),
+            resetAt: nextExpiresAt.getTime(),
+            retryAfterSeconds: 0,
+          };
+        } catch (err) {
+          if (
+            err instanceof Prisma.PrismaClientKnownRequestError &&
+            err.code === "P2002"
+          ) {
+            continue;
+          }
+          throw err;
+        }
+      }
+
+      if (existing.expiresAt.getTime() <= nowMs) {
+        const resetResult = await prisma.rateLimitBucket.updateMany({
+          where: {
+            key,
+            expiresAt: { lte: now },
+          },
+          data: {
+            count: 1,
+            expiresAt: nextExpiresAt,
+          },
+        });
+        if (resetResult.count === 0) {
+          continue;
+        }
+        return {
+          allowed: true,
+          limit,
+          remaining: Math.max(0, limit - 1),
+          resetAt: nextExpiresAt.getTime(),
+          retryAfterSeconds: 0,
+        };
+      }
+
+      if (existing.count >= limit) {
+        const resetAt = existing.expiresAt.getTime();
+        return {
+          allowed: false,
+          limit,
+          remaining: 0,
+          resetAt,
+          retryAfterSeconds: Math.max(1, Math.ceil((resetAt - nowMs) / 1000)),
+        };
+      }
+
+      const incremented = await prisma.rateLimitBucket.updateMany({
+        where: {
+          key,
+          count: { lt: limit },
+          expiresAt: { gt: now },
+        },
+        data: {
+          count: { increment: 1 },
+        },
+      });
+
+      if (incremented.count === 0) {
+        continue;
+      }
+
+      const latest = await prisma.rateLimitBucket.findUnique({
+        where: { key },
+      });
+      const count = latest?.count ?? existing.count + 1;
+      const resetAt = (latest?.expiresAt ?? existing.expiresAt).getTime();
+
       return {
-        allowed: false,
+        allowed: true,
         limit,
-        remaining: 0,
+        remaining: Math.max(0, limit - count),
         resetAt,
-        retryAfterSeconds,
+        retryAfterSeconds: 0,
       };
     }
 
-    recent.push(now);
-    this.hits.set(key, recent);
-    const resetAt = recent[0] + windowMs;
     return {
-      allowed: true,
+      allowed: false,
       limit,
-      remaining: Math.max(0, limit - recent.length),
-      resetAt,
-      retryAfterSeconds: 0,
+      remaining: 0,
+      resetAt: Date.now() + windowMs,
+      retryAfterSeconds: Math.max(1, Math.ceil(windowMs / 1000)),
     };
   }
 
   async reset(key: string): Promise<void> {
-    this.hits.delete(key);
+    await prisma.rateLimitBucket.deleteMany({
+      where: { key },
+    });
   }
 }
 
-export const rateLimiter: RateLimiter = new InMemoryRateLimiter();
+export const rateLimiter: RateLimiter = new DatabaseRateLimiter();
